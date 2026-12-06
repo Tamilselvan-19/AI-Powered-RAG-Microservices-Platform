@@ -6,7 +6,14 @@ from fastapi.testclient import TestClient
 
 from app import db
 from app.config import Settings
-from app.llm import LlmRouter, OpenAICompatibleProvider, OpenCodeProvider, parse_opencode_model_ref
+from app.llm import (
+    CohereProvider,
+    LlmRouter,
+    OpenAICompatibleProvider,
+    OpenCodeProvider,
+    build_providers,
+    parse_opencode_model_ref,
+)
 from app.main import create_app
 from app.vectorstore import ScoredChunk, VectorStore
 
@@ -185,3 +192,41 @@ def test_provider_failure_falls_back_to_extractive_answer():
     assert response.provider_used == "local-extractive"
     assert response.fallback_triggered is True
     assert "14 days" in response.text
+
+
+def test_build_providers_includes_gemini_sambanova_and_cohere(monkeypatch):
+    for name in [
+        "LLM_BASE_URL",
+        "LLM_MODEL",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "MISTRAL_API_KEY",
+        "OPENCODE_BASE_URL",
+        "LLM_PROVIDER_PRIORITY",
+    ]:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("SAMBANOVA_API_KEY", "test-sambanova-key")
+    monkeypatch.setenv("COHERE_API_KEY", "test-cohere-key")
+
+    providers = build_providers()
+    names = [provider.name for provider in providers]
+    assert "gemini" in names
+    assert "sambanova" in names
+    assert "cohere" in names
+
+
+def test_cohere_provider_parses_v2_response():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        return httpx.Response(
+            200,
+            json={"message": {"content": [{"type": "text", "text": "cohere answer"}]}},
+        )
+
+    provider = CohereProvider(api_key="test-key", transport=httpx.MockTransport(handler))
+    result = asyncio.run(provider.generate("hello from rag"))
+    assert result == "cohere answer"
+    assert seen["url"].endswith("/v2/chat")

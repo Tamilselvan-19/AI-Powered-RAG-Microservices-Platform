@@ -181,6 +181,70 @@ class OpenAICompatibleProvider:
             return extract_openai_text(response.json())
 
 
+def extract_cohere_text(payload: Any) -> str:
+    if isinstance(payload, dict):
+        message = payload.get("message")
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+            if isinstance(content, list):
+                parts: list[str] = []
+                for part in content:
+                    if isinstance(part, dict) and isinstance(part.get("text"), str):
+                        parts.append(part["text"])
+                    elif isinstance(part, str):
+                        parts.append(part)
+                text = "".join(parts).strip()
+                if text:
+                    return text
+        for key in ("text", "output", "response"):
+            if isinstance(payload.get(key), str) and payload[key].strip():
+                return payload[key].strip()
+        try:
+            return extract_openai_text(payload)
+        except Exception:
+            pass
+    raise ValueError("Cohere response did not contain text")
+
+
+@dataclass
+class CohereProvider:
+    api_key: str
+    model: str = "command-a-08-2025"
+    base_url: str = "https://api.cohere.com/v2"
+    timeout: float = 30.0
+    transport: httpx.AsyncBaseTransport | None = None
+    breaker: CircuitBreaker = field(default_factory=CircuitBreaker)
+
+    @property
+    def name(self) -> str:
+        return "cohere"
+
+    async def generate(self, prompt: str) -> str:
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+        payload = {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are a helpful assistant. Follow the user's instructions exactly.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.2,
+        }
+        url = self.base_url.rstrip("/") + "/chat"
+        async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+            response = await client.post(url, json=payload, headers=headers)
+            if response.status_code >= 400:
+                raise RuntimeError(f"cohere HTTP {response.status_code}: {response.text[:300]}")
+            return extract_cohere_text(response.json())
+
+
 def extract_openai_text(payload: Any) -> str:
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not choices:
@@ -293,12 +357,42 @@ def build_providers(
             transport=transport,
         )
 
+    gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if gemini_key:
+        providers["gemini"] = OpenAICompatibleProvider(
+            name="gemini",
+            base_url=os.getenv("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+            api_key=gemini_key,
+            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            timeout=timeout,
+            transport=transport,
+        )
+
     if os.getenv("OPENROUTER_API_KEY"):
         providers["openrouter"] = OpenAICompatibleProvider(
             name="openrouter",
             base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
             api_key=os.getenv("OPENROUTER_API_KEY"),
             model=os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.1-8b-instruct:free"),
+            timeout=timeout,
+            transport=transport,
+        )
+
+    if os.getenv("SAMBANOVA_API_KEY"):
+        providers["sambanova"] = OpenAICompatibleProvider(
+            name="sambanova",
+            base_url=os.getenv("SAMBANOVA_BASE_URL", "https://api.sambanova.ai/v1"),
+            api_key=os.getenv("SAMBANOVA_API_KEY"),
+            model=os.getenv("SAMBANOVA_MODEL", "Meta-Llama-3.1-8B-Instruct"),
+            timeout=timeout,
+            transport=transport,
+        )
+
+    if os.getenv("COHERE_API_KEY"):
+        providers["cohere"] = CohereProvider(
+            api_key=os.getenv("COHERE_API_KEY") or "",
+            model=os.getenv("COHERE_MODEL", "command-a-08-2025"),
+            base_url=os.getenv("COHERE_BASE_URL", "https://api.cohere.com/v2"),
             timeout=timeout,
             transport=transport,
         )
@@ -338,7 +432,10 @@ def build_providers(
             transport=transport,
         )
 
-    priority_raw = os.getenv("LLM_PROVIDER_PRIORITY", "generic,groq,openrouter,mistral,openai,opencode")
+    priority_raw = os.getenv(
+        "LLM_PROVIDER_PRIORITY",
+        "generic,groq,gemini,openrouter,sambanova,cohere,mistral,openai,opencode",
+    )
     ordered: list[Any] = []
     seen: set[str] = set()
     for raw_name in priority_raw.split(","):

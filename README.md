@@ -189,6 +189,9 @@ Request bodies also accept snake_case aliases (`source_id`, `conversation_id`) a
 | `LLM_PROVIDER_PRIORITY` | Provider order, e.g. `groq,openrouter,opencode` |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq (default model `llama-3.1-8b-instant`) |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI (default `gpt-4o-mini`) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini via its OpenAI-compatible endpoint (default `gemini-2.5-flash`) |
+| `SAMBANOVA_API_KEY`, `SAMBANOVA_MODEL` | SambaNova (default `Meta-Llama-3.1-8B-Instruct`) |
+| `COHERE_API_KEY`, `COHERE_MODEL` | Cohere v2 chat (default `command-a-08-2025`) |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter |
 | `MISTRAL_API_KEY`, `MISTRAL_MODEL` | Mistral |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Any other OpenAI-compatible endpoint |
@@ -247,7 +250,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite has **29 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, OpenCode request/response parsing, and provider-failure fallback.
+The suite has **31 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), and provider-failure fallback.
 
 ---
 
