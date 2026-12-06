@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: ai-powered-rag-microservices-platform
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python serve.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: DATABASE_PATH
+        value: /tmp/ai-rag.db
+      - key: SEED_DEMO_DATA
+        value: "true"
+      - key: LLM_TIMEOUT_SECONDS
+        value: "45"

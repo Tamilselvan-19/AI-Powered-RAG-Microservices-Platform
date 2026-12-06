@@ -1,86 +1,36 @@
-HELP.md
-target/
-.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-### STS ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
+# Virtual environments
+.venv/
+venv/
+env/
 
-### IntelliJ IDEA ###
-.idea
-*.iws
-*.iml
-*.ipr
+# Environment / secrets
+.env
+.env.*
+!.env.example
 
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
-build/
-!**/src/main/**/build/
-!**/src/test/**/build/
+# Local data
+data/
+*.db
+*.sqlite3
 
-### VS Code ###
+# IDE / OS
 .vscode/
-
-
-
-
-# Compiled class files
-*.class
-
-# Maven
-target/
-!.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
-
-# IDE
 .idea/
-*.iws
-*.iml
-*.ipr
-.vscode/
 *.swp
-*.swo
-
-# OS
 .DS_Store
 Thumbs.db
 
 # Logs
 *.log
 logs/
-
-# Environment variables
-.env
-application-local.properties
-application-dev.properties
-application-prod.properties
-
-# Database
-*.db
-*.h2.db
-
-# Docker volumes
-redis_data/
-kafka-data/
-zookeeper-data/
-
-# Node
-node_modules/
-dist/
-build/
-
-# Test coverage
-jacoco.exec
-*.exec
