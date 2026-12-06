@@ -46,6 +46,7 @@ class Settings:
     require_auth: bool = False
     seed_demo_data: bool = False
     llm_timeout_seconds: float = 30.0
+    max_upload_mb: float = 10.0
     _ephemeral_jwt_secret: str | None = field(default=None, repr=False)
 
     @classmethod
@@ -72,7 +73,12 @@ class Settings:
             require_auth=_env_bool("REQUIRE_AUTH", False),
             seed_demo_data=_env_bool("SEED_DEMO_DATA", False),
             llm_timeout_seconds=_env_float("LLM_TIMEOUT_SECONDS", 30.0),
+            max_upload_mb=_env_float("MAX_UPLOAD_MB", 10.0),
         )
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return max(1, int(self.max_upload_mb * 1024 * 1024))
 
     def get_jwt_secret(self) -> str:
         if self.jwt_secret:

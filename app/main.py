@@ -5,12 +5,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from . import db
 from .config import Settings
+from .file_ingest import SUPPORTED_EXTENSIONS, FileIngestError, extract_text, normalize_source_id
 from .intent import Intent, IntentClassifier
 from .llm import LlmRouter
 from .schemas import AuthRequest, ChatRequest, IngestRequest, QueryRequest
@@ -132,6 +133,9 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
             "providers": providers,
             "documents": vectorstore.count(),
             "vectorStore": "sqlite-tfidf",
+            "fileIngestion": "/api/ingest/file",
+            "supportedUploadExtensions": sorted(SUPPORTED_EXTENSIONS),
+            "maxUploadMb": settings.max_upload_mb,
         }
 
     @app.get("/actuator/health")
@@ -187,6 +191,50 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
         except Exception:
             pass
         return {"sourceId": source_id, "chunksCreated": chunks, "status": "ingested"}
+
+    @app.post("/api/ingest/file")
+    async def ingest_file(
+        file: UploadFile = File(...),
+        sourceId: str | None = Form(default=None),
+        _user: str | None = Depends(optional_user),
+    ) -> Any:
+        data = await file.read()
+        if len(data) > settings.max_upload_bytes:
+            return _error(f"File exceeds max size of {settings.max_upload_mb:g} MB", 413)
+
+        filename = file.filename or "uploaded-document"
+        try:
+            text = extract_text(filename, data)
+        except FileIngestError as exc:
+            return _error(str(exc), 400)
+        if not text.strip():
+            return _error("No readable text found in file", 400)
+
+        source_id = normalize_source_id(filename, sourceId)
+        chunks = vectorstore.ingest(text, source_id)
+        try:
+            db.record_event(
+                settings.database_path,
+                "document.ingested",
+                {
+                    "sourceId": source_id,
+                    "chunksCreated": chunks,
+                    "filename": filename,
+                    "sizeBytes": len(data),
+                    "contentType": file.content_type,
+                    "via": "file-upload",
+                },
+            )
+        except Exception:
+            pass
+        return {
+            "sourceId": source_id,
+            "chunksCreated": chunks,
+            "status": "ingested",
+            "filename": filename,
+            "sizeBytes": len(data),
+            "contentType": file.content_type,
+        }
 
     @app.post("/api/demo/seed")
     def seed(_user: str | None = Depends(optional_user)) -> dict[str, Any]:

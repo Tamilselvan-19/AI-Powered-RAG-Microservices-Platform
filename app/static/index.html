@@ -121,14 +121,20 @@
         <div class="ingest-form">
           <div class="form-group">
             <label for="source-id">Document Source ID</label>
-            <input id="source-id" type="text" placeholder="e.g., refund-policy.txt" value="refund-policy.txt" />
+            <input id="source-id" type="text" placeholder="e.g., refund-policy.txt (optional for files)" />
           </div>
           <div class="form-group">
             <label for="document-content">Document Content</label>
             <textarea id="document-content" placeholder="Paste a policy, handbook section, FAQ, or notes here..."></textarea>
           </div>
+          <div class="form-group">
+            <label for="file-input">📎 Add Files</label>
+            <input id="file-input" type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.pdf,.docx" />
+            <p class="small-note">Supported: TXT, Markdown, PDF, DOCX, CSV, JSON, LOG. Files are extracted with open-source parsers (pypdf / python-docx) and chunked like pasted text. If you select one file, the Source ID above is used; with multiple files, each filename becomes its Source ID.</p>
+          </div>
           <div class="row">
-            <button class="primary" id="ingest-btn" type="button">Ingest Document</button>
+            <button class="primary" id="ingest-btn" type="button">Ingest Text</button>
+            <button class="secondary" id="file-btn" type="button">📎 Add Files / Ingest</button>
             <button class="secondary" id="seed-btn" type="button">Load Sample Docs</button>
           </div>
           <div class="result" id="ingest-result"></div>
@@ -265,7 +271,43 @@
         showIngestResult(`Error: ${escapeHtml(error.message)}`, true);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Ingest Document';
+        btn.textContent = 'Ingest Text';
+      }
+    });
+
+    document.getElementById('file-btn').addEventListener('click', async () => {
+      const fileInput = document.getElementById('file-input');
+      const files = Array.from(fileInput.files || []);
+      if (!files.length) {
+        showIngestResult('Please choose at least one file to add.', true);
+        return;
+      }
+      const btn = document.getElementById('file-btn');
+      btn.disabled = true;
+      btn.textContent = 'Uploading…';
+      const lines = [];
+      try {
+        for (const file of files) {
+          try {
+            const formData = new FormData();
+            formData.append('file', file);
+            if (files.length === 1) {
+              const sourceId = document.getElementById('source-id').value.trim();
+              if (sourceId) formData.append('sourceId', sourceId);
+            }
+            const response = await fetch(`${API}/ingest/file`, { method: 'POST', body: formData });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'Upload failed');
+            lines.push(`✅ ${escapeHtml(data.filename)} → ${escapeHtml(data.sourceId)} (${escapeHtml(data.chunksCreated)} chunks)`);
+          } catch (error) {
+            lines.push(`❌ ${escapeHtml(file.name)}: ${escapeHtml(error.message)}`);
+          }
+        }
+        showIngestResult(`<strong>File ingestion</strong><br>${lines.join('<br>')}`);
+        loadStatus();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '📎 Add Files / Ingest';
       }
     });
 

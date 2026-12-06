@@ -25,7 +25,7 @@ An all-Python rebuild of the original Spring Boot RAG platform using **FastAPI**
 | Feature | Details |
 |---|---|
 | 🎯 Intent classification | Regex + keyword rules first, semantic fallback (TF-IDF cosine floor 0.20 or ≥50% content-word coverage) |
-| 📚 Document ingestion | 60-word chunking with overlap, source-ID replacement semantics |
+| 📚 Document ingestion | Pasted text **and file uploads** (TXT/Markdown/PDF/DOCX/CSV/JSON/LOG via open-source pypdf + python-docx), 60-word chunking with overlap |
 | 🔎 Vector retrieval | SQLite TF-IDF store, top-K context assembly with source scores |
 | 🤖 LLM routing | OpenAI-compatible providers + OpenCode `/api/experimental/generate/text` |
 | 🛡️ Resilience | 2 retries per provider + simple circuit breaker + local fallback |
@@ -147,6 +147,16 @@ curl -X POST http://localhost:8000/api/ingest \
   -d '{"content":"Returns are accepted within 14 days...","sourceId":"refund-policy.txt"}'
 ```
 
+### `POST /api/ingest/file` (multipart file upload)
+
+```bash
+curl -X POST http://localhost:8000/api/ingest/file \
+  -F "file=@refund-policy.pdf" \
+  -F "sourceId=refund-policy.pdf"
+```
+
+Supported: `.txt`, `.md`, `.markdown`, `.csv`, `.json`, `.log`, `.pdf` (pypdf), `.docx` (python-docx). `sourceId` is optional — the filename is used by default. Max size is controlled by `MAX_UPLOAD_MB` (default 10). The dashboard's **📎 Add Files** button uploads one or more files through this endpoint.
+
 ### Other endpoints
 
 | Endpoint | Description |
@@ -174,6 +184,7 @@ Request bodies also accept snake_case aliases (`source_id`, `conversation_id`) a
 | `DATABASE_PATH` | SQLite file path (default `data/app.db`; Render uses `/tmp/ai-rag.db`) |
 | `REQUIRE_AUTH` | `true` to require Bearer tokens for query/ingest/chat |
 | `SEED_DEMO_DATA` | `true` to preload sample documents when the store is empty |
+| `MAX_UPLOAD_MB` | Max uploaded file size for `/api/ingest/file` (default `10`) |
 | `ALLOWED_ORIGINS` | CORS origins (default `*` for the demo) |
 | `LLM_PROVIDER_PRIORITY` | Provider order, e.g. `groq,openrouter,opencode` |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq (default model `llama-3.1-8b-instant`) |
@@ -236,7 +247,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-Tests cover auth, ingestion/retrieval, intent routing, chat history, chunking, OpenCode request/response parsing, and provider-failure fallback.
+The suite has **29 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, OpenCode request/response parsing, and provider-failure fallback.
 
 ---
 
@@ -249,6 +260,7 @@ AI-Powered-RAG-Microservices-Platform/
 │   ├── intent.py        # Intent classifier (rules + semantic fallback)
 │   ├── vectorstore.py   # Chunking + SQLite TF-IDF search
 │   ├── llm.py           # Provider router (Groq/OpenAI/OpenCode/local)
+│   ├── file_ingest.py   # Upload text extraction (pypdf + python-docx)
 │   ├── security.py      # PBKDF2 passwords + JWT
 │   ├── db.py            # SQLite users/chunks/chat/events
 │   ├── schemas.py       # Request models with aliases
