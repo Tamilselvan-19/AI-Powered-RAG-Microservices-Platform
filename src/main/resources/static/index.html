@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI RAG Assistant</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 900px;
+            height: 90vh;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header h1 {
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .header .status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 14px;
+        }
+
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #10b981;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .tabs {
+            display: flex;
+            background: #f8fafc;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        .tab {
+            padding: 15px 25px;
+            cursor: pointer;
+            border: none;
+            background: none;
+            font-size: 14px;
+            font-weight: 500;
+            color: #64748b;
+            transition: all 0.3s;
+            border-bottom: 2px solid transparent;
+        }
+
+        .tab:hover {
+            color: #667eea;
+            background: #f1f5f9;
+        }
+
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+            background: white;
+        }
+
+        .content {
+            flex: 1;
+            overflow: hidden;
+            display: flex;
+        }
+
+        .panel {
+            display: none;
+            width: 100%;
+            height: 100%;
+            flex-direction: column;
+        }
+
+        .panel.active {
+            display: flex;
+        }
+
+        /* Chat Panel */
+        .chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            background: #f8fafc;
+        }
+
+        .message {
+            max-width: 80%;
+            margin-bottom: 15px;
+            padding: 12px 16px;
+            border-radius: 12px;
+            font-size: 14px;
+            line-height: 1.5;
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .message.user {
+            background: #667eea;
+            color: white;
+            margin-left: auto;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message.bot {
+            background: white;
+            color: #1e293b;
+            border: 1px solid #e2e8f0;
+            border-bottom-left-radius: 4px;
+        }
+
+        .message .meta {
+            font-size: 11px;
+            margin-top: 6px;
+            opacity: 0.7;
+        }
+
+        .message.bot .meta {
+            color: #667eea;
+        }
+
+        .chat-input {
+            display: flex;
+            padding: 20px;
+            background: white;
+            border-top: 1px solid #e2e8f0;
+            gap: 12px;
+        }
+
+        .chat-input input {
+            flex: 1;
+            padding: 12px 16px;
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .chat-input input:focus {
+            border-color: #667eea;
+        }
+
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn-primary {
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px -5px rgba(102, 126, 234, 0.4);
+        }
+
+        .btn-secondary {
+            background: #f1f5f9;
+            color: #64748b;
+        }
+
+        .btn-secondary:hover {
+            background: #e2e8f0;
+        }
+
+        /* Ingest Panel */
+        .ingest-form {
+            padding: 30px;
+            flex: 1;
+            overflow-y: auto;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+            color: #374151;
+            font-size: 14px;
+        }
+
+        .form-group input,
+        .form-group textarea {
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid #e2e8f0;
+            border-radius: 12px;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.3s;
+            font-family: inherit;
+        }
+
+        .form-group input:focus,
+        .form-group textarea:focus {
+            border-color: #667eea;
+        }
+
+        .form-group textarea {
+            min-height: 200px;
+            resize: vertical;
+        }
+
+        .result-box {
+            margin-top: 20px;
+            padding: 16px;
+            border-radius: 12px;
+            background: #f0fdf4;
+            border: 1px solid #86efac;
+            display: none;
+        }
+
+        .result-box.error {
+            background: #fef2f2;
+            border-color: #fca5a5;
+        }
+
+        .result-box.show {
+            display: block;
+        }
+
+        /* History Panel */
+        .history-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+        }
+
+        .history-item {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 12px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .history-item:hover {
+            border-color: #667eea;
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.1);
+        }
+
+        .history-item .query {
+            font-weight: 600;
+            color: #1e293b;
+            margin-bottom: 6px;
+        }
+
+        .history-item .answer {
+            color: #64748b;
+            font-size: 13px;
+            line-height: 1.5;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+
+        .history-item .meta {
+            display: flex;
+            gap: 12px;
+            margin-top: 8px;
+            font-size: 12px;
+            color: #94a3b8;
+        }
+
+        .badge {
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .badge-rag {
+            background: #dbeafe;
+            color: #1e40af;
+        }
+
+        .badge-direct {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f4f6;
+            border-top-color: #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .typing-indicator {
+            display: flex;
+            gap: 4px;
+            padding: 12px 16px;
+        }
+
+        .typing-indicator span {
+            width: 8px;
+            height: 8px;
+            background: #cbd5e1;
+            border-radius: 50%;
+            animation: bounce 1.4s infinite ease-in-out;
+        }
+
+        .typing-indicator span:nth-child(1) { animation-delay: 0s; }
+        .typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
+        .typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
+
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1); }
+        }
+    </style>
+    <base target="_blank">
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>🤖 AI RAG Assistant</h1>
+        <div class="status">
+            <div class="status-dot"></div>
+            <span>Online</span>
+        </div>
+    </div>
+
+    <div class="tabs">
+        <button class="tab active" onclick="switchTab('chat')">💬 Chat</button>
+        <button class="tab" onclick="switchTab('ingest')">📄 Ingest Document</button>
+        <button class="tab" onclick="switchTab('history')">📚 History</button>
+    </div>
+
+    <div class="content">
+        <!-- Chat Panel -->
+        <div class="panel active" id="chat-panel">
+            <div class="chat-messages" id="chat-messages">
+                <div class="message bot">
+                    <div>Hello! I'm your AI assistant with RAG capabilities. Ask me anything about your ingested documents, or I can answer general questions directly.</div>
+                    <div class="meta">AI Assistant • Just now</div>
+                </div>
+            </div>
+            <div class="chat-input">
+                <input
+                        type="text"
+                        id="chat-input"
+                        placeholder="Ask a question..."
+                        onkeypress="if(event.key==='Enter') sendMessage()"
+                >
+                <button class="btn btn-primary" onclick="sendMessage()">
+                    <span>Send</span>
+                    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+
+        <!-- Ingest Panel -->
+        <div class="panel" id="ingest-panel">
+            <div class="ingest-form">
+                <div class="form-group">
+                    <label>Document Source ID</label>
+                    <input type="text" id="source-id" placeholder="e.g., refund-policy.txt">
+                </div>
+                <div class="form-group">
+                    <label>Document Content</label>
+                    <textarea id="document-content" placeholder="Paste your document content here..."></textarea>
+                </div>
+                <button class="btn btn-primary" onclick="ingestDocument()">
+                    <span id="ingest-btn-text">Ingest Document</span>
+                </button>
+                <div class="result-box" id="ingest-result"></div>
+            </div>
+        </div>
+
+        <!-- History Panel -->
+        <div class="panel" id="history-panel">
+            <div class="history-list" id="history-list">
+                <div style="text-align: center; color: #94a3b8; padding: 40px;">
+                    Loading history...
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const API_BASE = 'http://localhost:8080/api';
+    let conversationId = 'web-' + Date.now();
+
+    function switchTab(tab) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+
+        event.target.classList.add('active');
+        document.getElementById(tab + '-panel').classList.add('active');
+
+        if (tab === 'history') loadHistory();
+    }
+
+    function addMessage(text, isUser, meta = '') {
+        const messages = document.getElementById('chat-messages');
+        const div = document.createElement('div');
+        div.className = `message ${isUser ? 'user' : 'bot'}`;
+        div.innerHTML = `
+            <div>${escapeHtml(text)}</div>
+            ${meta ? `<div class="meta">${meta}</div>` : ''}
+        `;
+        messages.appendChild(div);
+        messages.scrollTop = messages.scrollHeight;
+    }
+
+    function showTyping() {
+        const messages = document.getElementById('chat-messages');
+        const div = document.createElement('div');
+        div.className = 'message bot';
+        div.id = 'typing-indicator';
+        div.innerHTML = `
+            <div class="typing-indicator">
+                <span></span><span></span><span></span>
+            </div>
+        `;
+        messages.appendChild(div);
+        messages.scrollTop = messages.scrollHeight;
+    }
+
+    function hideTyping() {
+        const el = document.getElementById('typing-indicator');
+        if (el) el.remove();
+    }
+
+    async function sendMessage() {
+        const input = document.getElementById('chat-input');
+        const text = input.value.trim();
+        if (!text) return;
+
+        input.value = '';
+        addMessage(text, true);
+        showTyping();
+
+        try {
+            const response = await fetch(`${API_BASE}/query`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    query: text,
+                    conversationId: conversationId
+                })
+            });
+
+            hideTyping();
+
+            if (!response.ok) throw new Error('Failed to get response');
+
+            const data = await response.json();
+
+            const meta = `Intent: ${data.intentUsed} • Provider: ${data.providerUsed}${data.fallbackTriggered ? ' • Fallback' : ''}`;
+            addMessage(data.answer, false, meta);
+        } catch (error) {
+            hideTyping();
+            addMessage('Sorry, I encountered an error. Please make sure the backend is running on localhost:8080.', false, 'Error');
+        }
+    }
+
+    async function ingestDocument() {
+        const sourceId = document.getElementById('source-id').value.trim();
+        const content = document.getElementById('document-content').value.trim();
+        const resultBox = document.getElementById('ingest-result');
+        const btnText = document.getElementById('ingest-btn-text');
+
+        if (!sourceId || !content) {
+            resultBox.className = 'result-box error show';
+            resultBox.textContent = 'Please fill in both fields';
+            return;
+        }
+
+        btnText.innerHTML = '<div class="loading"></div> Processing...';
+
+        try {
+            const response = await fetch(`${API_BASE}/ingest`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    content: content,
+                    sourceId: sourceId
+                })
+            });
+
+            const data = await response.json();
+
+            resultBox.className = 'result-box show';
+            resultBox.innerHTML = `
+                <strong>✅ Success!</strong><br>
+                Source ID: ${data.sourceId}<br>
+                Chunks Created: ${data.chunksCreated}<br>
+                Status: ${data.status}
+            `;
+
+            document.getElementById('source-id').value = '';
+            document.getElementById('document-content').value = '';
+        } catch (error) {
+            resultBox.className = 'result-box error show';
+            resultBox.textContent = 'Error: ' + error.message;
+        } finally {
+            btnText.textContent = 'Ingest Document';
+        }
+    }
+
+    async function loadHistory() {
+        const list = document.getElementById('history-list');
+
+        try {
+            const response = await fetch(`${API_BASE}/query/history/${conversationId}`);
+            const data = await response.json();
+
+            if (data.length === 0) {
+                list.innerHTML = '<div style="text-align: center; color: #94a3b8; padding: 40px;">No conversation history yet</div>';
+                return;
+            }
+
+            list.innerHTML = data.map(item => `
+                <div class="history-item">
+                    <div class="query">${escapeHtml(item.queryText)}</div>
+                    <div class="answer">${escapeHtml(item.responseText)}</div>
+                    <div class="meta">
+                        <span class="badge ${item.intentUsed === 'RAG_QUERY' ? 'badge-rag' : 'badge-direct'}">
+                            ${item.intentUsed}
+                        </span>
+                        <span>${item.providerUsed}</span>
+                        <span>${new Date(item.timestamp).toLocaleString()}</span>
+                    </div>
+                </div>
+            `).join('');
+        } catch (error) {
+            list.innerHTML = '<div style="text-align: center; color: #94a3b8; padding: 40px;">Failed to load history</div>';
+        }
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    document.getElementById('chat-input').focus();
+</script>
+</body>
+</html>
