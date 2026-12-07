@@ -246,7 +246,7 @@ def test_web_fallback_via_duckduckgo_when_no_provider():
 
     router = LlmRouter(providers=[], transport=httpx.MockTransport(handler))
     response = asyncio.run(
-        router.generate("who is the prime minister of india", query="who is the prime minister of india")
+        router.generate("Narendra Modi current office", query="Narendra Modi current office")
     )
     assert response.provider_used == "duckduckgo"
     assert response.fallback_triggered is True

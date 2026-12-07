@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .vectorstore import ScoredChunk, tokenize
+from .vectorstore import STOPWORDS, ScoredChunk, tokenize
 
 
 @dataclass
@@ -462,7 +462,41 @@ class WebKnowledgeProvider:
     transport: httpx.AsyncBaseTransport | None = None
 
     def _headers(self) -> dict[str, str]:
-        return {"User-Agent": "AI-Powered-RAG-Microservices-Platform/2.0 (educational demo)"}
+        # Wikimedia requires a descriptive User-Agent with a contact/URL;
+        # a generic UA is rejected with HTTP 403 (robot policy).
+        return {
+            "User-Agent": (
+                "AI-Powered-RAG-Microservices-Platform/2.0 "
+                "(https://github.com/Tamilselvan-19/AI-Powered-RAG-Microservices-Platform; educational demo)"
+            )
+        }
+
+    @staticmethod
+    def _pick_sentences(text: str, query: str, limit: int = 1200) -> str:
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text or "") if s.strip()]
+        if not sentences:
+            return ""
+        query_tokens = {t for t in tokenize(query) if t not in STOPWORDS and len(t) > 2}
+        scored: list[tuple[float, int, str]] = []
+        for index, sentence in enumerate(sentences):
+            sentence_tokens = set(tokenize(sentence))
+            score = float(len(query_tokens & sentence_tokens))
+            lower = sentence.lower()
+            if "current" in lower or "incumbent" in lower or "sworn in" in lower:
+                score += 3.0
+            scored.append((score, index, sentence))
+        ranked = sorted(scored, reverse=True)
+        chosen_indexes = {0}
+        for _score, index, _sentence in ranked[:2]:
+            chosen_indexes.add(index)
+        if ranked:
+            top_index = ranked[0][1]
+            for offset in (-2, -1, 1, 2):
+                neighbor = top_index + offset
+                if 0 <= neighbor < len(sentences):
+                    chosen_indexes.add(neighbor)
+        picked = " ".join(sentences[i] for i in sorted(chosen_indexes))
+        return picked[:1600].strip() if len(picked) >= 80 else text[:limit].strip()
 
     @staticmethod
     def _clean(text: str, limit: int) -> str:
@@ -490,7 +524,7 @@ class WebKnowledgeProvider:
         for key in ("AbstractText", "Answer", "Definition"):
             value = payload.get(key)
             if isinstance(value, str) and value.strip():
-                cleaned = self._clean(value, 900)
+                cleaned = self._clean(value, 1200)
                 if len(cleaned) >= 20:
                     source = payload.get("AbstractSource") or "DuckDuckGo"
                     return f"{cleaned} (Source: {source})"
@@ -532,7 +566,8 @@ class WebKnowledgeProvider:
         extract = page.get("extract") if isinstance(page, dict) else None
         if not isinstance(extract, str):
             return None
-        cleaned = self._clean(extract, 900)
+        cleaned_full = self._clean(extract, 6000)
+        cleaned = self._pick_sentences(cleaned_full, query)
         if len(cleaned) < 80:
             return None
         title = page.get("title") if isinstance(page.get("title"), str) else "Wikipedia"
@@ -545,6 +580,16 @@ class WebKnowledgeProvider:
         if re.match(r"^(hi|hello|hey)\b", text.lower()):
             return None
         if _safe_arithmetic(text):
+            return None
+        lower = text.lower()
+        encyclopedic = lower.startswith(("who", "what", "when", "where", "which", "how many", "how old"))
+        if encyclopedic:
+            wiki_result = await self._wikipedia(text)
+            if wiki_result:
+                return "wikipedia", wiki_result
+            duck_result = await self._duckduckgo(text)
+            if duck_result:
+                return "duckduckgo", duck_result
             return None
         duck_result = await self._duckduckgo(text)
         if duck_result:
