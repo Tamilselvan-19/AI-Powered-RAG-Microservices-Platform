@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import logging
 import os
 import re
 import time
@@ -11,6 +12,8 @@ from urllib.parse import urlparse
 import httpx
 
 from .vectorstore import STOPWORDS, ScoredChunk, tokenize
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -681,7 +684,12 @@ class LlmRouter:
                 except Exception as exc:  # Provider errors must never break the demo API.
                     last_error = exc
             breaker.record_failure()
-            _ = last_error
+            if last_error is not None:
+                logger.warning(
+                    "LLM provider %s failed after retries: %s",
+                    getattr(provider, "name", provider.__class__.__name__),
+                    last_error,
+                )
 
         if chunk_list:
             return LlmResponse(
