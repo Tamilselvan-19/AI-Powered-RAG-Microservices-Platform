@@ -2,9 +2,13 @@
 
 An all-Python rebuild of the original Spring Boot RAG platform using **FastAPI**. It keeps the same product behavior — intent routing, document ingestion, grounded retrieval, JWT auth, chat history, and a built-in dashboard — but runs as a lightweight Python service that deploys cleanly on Render's free tier.
 
+> **🚀 Live demo:** [ai-powered-rag-microservices-platform.onrender.com](https://ai-powered-rag-microservices-platform.onrender.com)
+>
+> The free Render instance may take up to 50 seconds to wake after inactivity.
+
 > No expired or scraped API keys are included. The app works immediately in **local grounded mode** (TF-IDF retrieval + extractive answers). Add your own fresh provider key or an OpenCode server URL to enable generative LLM answers.
 
-[Features](#-features) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [API Reference](#-api-reference) · [Configuration](#-configuration) · [Deployment](#-deployment)
+[Live Demo](https://ai-powered-rag-microservices-platform.onrender.com) · [Features](#-features) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [API Reference](#-api-reference) · [Configuration](#-configuration) · [Deployment](#-deployment)
 
 ---
 
@@ -226,6 +230,8 @@ Note: a deployed service cannot reach your laptop's OpenCode server. For public 
 ## 🚀 Deployment
 
 ### Render (included)
+
+**Live deployment:** [https://ai-powered-rag-microservices-platform.onrender.com](https://ai-powered-rag-microservices-platform.onrender.com)
 
 `render.yaml` defines a free Python web service:
 
