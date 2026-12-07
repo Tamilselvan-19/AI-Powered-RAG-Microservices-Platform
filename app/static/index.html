@@ -253,8 +253,15 @@
     function addMessage(text, isUser, meta = '', sources = []) {
       const div = document.createElement('div');
       div.className = `message ${isUser ? 'user' : 'bot'}`;
-      const chips = sources.length
-        ? `<div class="sources">${sources.map((s) => `<span class="source-chip">${escapeHtml(s.sourceId)} • ${Number(s.score || 0).toFixed(2)}</span>`).join('')}</div>`
+      const seenSources = new Set();
+      const uniqueSources = sources.filter((s) => {
+        const id = String(s.sourceId || '');
+        if (!id || seenSources.has(id)) return false;
+        seenSources.add(id);
+        return true;
+      });
+      const chips = uniqueSources.length
+        ? `<div class="sources">${uniqueSources.map((s) => `<span class="source-chip" title="relevance ${Number(s.score || 0).toFixed(2)}">${escapeHtml(s.sourceId)}</span>`).join('')}</div>`
         : '';
       const body = isUser ? `<div>${escapeHtml(text)}</div>` : `<div class="md">${renderMarkdown(text)}</div>`;
       div.innerHTML = `${body}${chips}${meta ? `<div class="meta">${escapeHtml(meta)}</div>` : ''}`;
