@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +20,24 @@ from .security import bearer_token, create_token, decode_token, hash_password, v
 from .vectorstore import VectorStore
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+
+_SCRIPT_BLOCK_RE = re.compile(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def sanitize_user_text(value: str) -> str:
+    """Remove markup/control characters before routing and prompting.
+
+    This keeps an HTML/XSS payload from changing intent routing or being sent
+    to the provider as if it were part of the question.
+    """
+
+    cleaned = _SCRIPT_BLOCK_RE.sub(" ", value or "")
+    cleaned = _HTML_TAG_RE.sub(" ", cleaned)
+    cleaned = _CONTROL_RE.sub(" ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
 
 SAMPLE_DOCUMENTS: list[tuple[str, str]] = [
     (
@@ -258,16 +277,16 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
 
     @app.get("/api/test/classify")
     def test_classify(query: str) -> str:
-        return classifier.classify(query, vectorstore).intent.value
+        return classifier.classify(sanitize_user_text(query), vectorstore).intent.value
 
     @app.get("/api/query/test-retrieval", response_class=PlainTextResponse)
     def test_retrieval(query: str) -> str:
-        context = vectorstore.relevant_context(query, top_k=5)
+        context = vectorstore.relevant_context(sanitize_user_text(query), top_k=5)
         return context if context.strip() else "NO CONTEXT FOUND"
 
     @app.post("/api/query")
     async def handle_query(payload: QueryRequest, _user: str | None = Depends(optional_user)) -> Any:
-        query = payload.get_query()
+        query = sanitize_user_text(payload.get_query())
         if not query:
             return _error("Query must not be blank", 400)
 
@@ -331,7 +350,7 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
 
     @app.post("/api/chat")
     async def chat(payload: ChatRequest, _user: str | None = Depends(optional_user)) -> Any:
-        message = payload.get_message()
+        message = sanitize_user_text(payload.get_message())
         if not message:
             return _error("Message cannot be empty", 400)
 

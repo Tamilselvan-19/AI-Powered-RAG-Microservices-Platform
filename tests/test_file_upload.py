@@ -226,6 +226,8 @@ def test_extract_text_rejects_wrong_extension():
 def test_normalize_source_id_sanitizes_paths():
     assert normalize_source_id("folder/report.txt", None) == "report.txt"
     assert normalize_source_id("report.txt", "exports/custom.txt") == "custom.txt"
+    assert normalize_source_id("..\\..\\evil.txt", None) == "evil.txt"
+    assert normalize_source_id("safe.txt", "..\\..\\evil2.txt") == "evil2.txt"
     assert normalize_source_id("", None) == "uploaded-document"
 
 

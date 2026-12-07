@@ -254,7 +254,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite has **67 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), no-key web fallback (DuckDuckGo/Wikipedia), provider-failure fallback, and answer-quality cases (concise output, Markdown cleanup, source ranking, missing-subpolicy refusal, camelCase/synonym retrieval, prompt-injection/XSS handling, and history persistence).
+The suite has **70 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), no-key web fallback (DuckDuckGo/Wikipedia), provider-failure fallback, and answer-quality cases (concise output, Markdown cleanup, source ranking, missing-subpolicy refusal, camelCase/synonym retrieval, HTML/XSS input sanitization, prompt-injection/XSS handling, and history persistence).
 
 ### 30-case live evaluation
 

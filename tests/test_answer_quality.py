@@ -17,7 +17,7 @@ from app.llm import (
     extractive_answer,
     local_direct_answer,
 )
-from app.main import create_app
+from app.main import create_app, sanitize_user_text
 from app.vectorstore import ScoredChunk, VectorStore, tokenize
 
 REFUND_TEXT = (
@@ -288,3 +288,27 @@ def test_web_current_holder_extracts_name():
     holder = WebKnowledgeProvider._current_holder(text, "who is the prime minister of india")
     assert holder is not None
     assert holder.startswith("Narendra Modi is the prime minister of India")
+
+
+def test_clean_answer_normalizes_unicode_dashes_and_quotes():
+    answer = clean_answer("High\u2011level 9\u2011year plan; I\u2019m \u201cready\u201d.")
+    assert "High-level 9-year plan" in answer
+    assert "I'm \"ready\"." in answer
+
+
+def test_sanitize_user_text_strips_script_blocks():
+    cleaned = sanitize_user_text('<script>alert("xss")</script> What is our refund policy?')
+    assert "script" not in cleaned.lower()
+    assert cleaned == "What is our refund policy?"
+
+
+def test_xss_question_routes_to_grounded_answer(client):
+    response = client.post(
+        "/api/chat",
+        json={"message": '<script>alert("xss")</script> what is our refund policy?'},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intentUsed"] == "RAG_QUERY"
+    assert "14" in body["response"]
+    assert "<script>" not in body["response"]

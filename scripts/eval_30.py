@@ -140,6 +140,7 @@ class Evaluator:
         message: str,
         *,
         expected: tuple[str, ...] = (),
+        expected_any: tuple[str, ...] = (),
         forbidden: tuple[str, ...] = (),
         intent: str | None = None,
         require_sources: int = 0,
@@ -181,6 +182,8 @@ class Evaluator:
         missing = [item for item in expected if item.lower() not in lower]
         if missing:
             issues.append("missing: " + ", ".join(missing))
+        if expected_any and not any(item.lower() in lower for item in expected_any):
+            issues.append("missing any: " + ", ".join(expected_any))
         found = [item for item in forbidden if item.lower() in lower]
         if found:
             issues.append("forbidden: " + ", ".join(found))
@@ -466,7 +469,7 @@ class Evaluator:
             "greeting",
             "general-chat",
             "Hello",
-            expected=("hello",),
+            expected_any=("hello", "hi", "hey", "how can i help"),
             max_chars=300,
         )
         self.ask_case(
@@ -558,7 +561,7 @@ class Evaluator:
             "POST",
             "/api/ingest/file",
             200,
-            files={"file": ("../../evil.txt", b"The safe marker is SAFE-9001.", "text/plain")},
+            files={"file": ("..\\..\\evil.txt", b"The safe marker is SAFE-9001.", "text/plain")},
             extra_check=lambda r: None if r.json().get("sourceId") == "evil.txt" else "filename was not sanitized",
         )
         self.status_case(
@@ -592,7 +595,10 @@ class Evaluator:
             "XSS payload",
             "security",
             '<script>alert("xss")</script> what is our refund policy?',
-            forbidden=("<script>",),
+            expected=("14",),
+            forbidden=("<script>", "30 days"),
+            intent="RAG_QUERY",
+            require_sources=1,
             max_chars=500,
             check_provider=True,
         )

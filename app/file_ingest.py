@@ -12,15 +12,22 @@ class FileIngestError(ValueError):
     """Raised when an uploaded file type or content cannot be ingested."""
 
 
+def _safe_filename(value: str) -> str:
+    # Treat both separators as path separators so Windows-style traversal names
+    # are sanitized when the app runs on Linux (Render).
+    normalized = (value or "").replace("\\", "/")
+    return Path(normalized).name
+
+
 def is_supported(filename: str) -> bool:
-    return Path(filename or "").suffix.lower() in SUPPORTED_EXTENSIONS
+    return Path((filename or "").replace("\\", "/")).suffix.lower() in SUPPORTED_EXTENSIONS
 
 
 def normalize_source_id(filename: str, provided: str | None) -> str:
     candidate = (provided or "").strip()
     if candidate:
-        return Path(candidate).name or candidate
-    return Path(filename or "uploaded-document").name or "uploaded-document"
+        return _safe_filename(candidate) or "uploaded-document"
+    return _safe_filename(filename) or "uploaded-document"
 
 
 def _localname(tag: str) -> str:
