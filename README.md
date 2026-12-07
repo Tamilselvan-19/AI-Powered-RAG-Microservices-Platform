@@ -27,7 +27,7 @@ An all-Python rebuild of the original Spring Boot RAG platform using **FastAPI**
 | 🎯 Intent classification | Regex + keyword rules first, semantic fallback (TF-IDF cosine floor 0.20 or ≥50% content-word coverage) |
 | 📚 Document ingestion | Pasted text **and file uploads** (TXT/Markdown/PDF/DOCX/CSV/JSON/LOG via open-source pypdf + python-docx), 60-word chunking with overlap |
 | 🔎 Vector retrieval | SQLite TF-IDF store, top-K context assembly with source scores |
-| 🤖 LLM routing | OpenAI-compatible providers + OpenCode `/api/experimental/generate/text` |
+| 🤖 LLM routing | OpenAI-compatible providers + OpenCode `/api/experimental/generate/text` + no-key DuckDuckGo/Wikipedia fallback for general questions |
 | 🛡️ Resilience | 2 retries per provider + simple circuit breaker + local fallback |
 | 🔐 JWT auth | Stateless tokens, `/api/me`, optional `REQUIRE_AUTH=true` |
 | 💬 Conversation history | Per-`conversationId` history in SQLite |
@@ -185,6 +185,7 @@ Request bodies also accept snake_case aliases (`source_id`, `conversation_id`) a
 | `REQUIRE_AUTH` | `true` to require Bearer tokens for query/ingest/chat |
 | `SEED_DEMO_DATA` | `true` to preload sample documents when the store is empty |
 | `MAX_UPLOAD_MB` | Max uploaded file size for `/api/ingest/file` (default `10`) |
+| `WEB_FALLBACK` | No-key DuckDuckGo/Wikipedia answers for general questions when no LLM provider is set (default `true`; set `false` or `DISABLE_WEB_FALLBACK=true` to turn off) |
 | `ALLOWED_ORIGINS` | CORS origins (default `*` for the demo) |
 | `LLM_PROVIDER_PRIORITY` | Provider order, e.g. `groq,openrouter,opencode` |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Groq (default model `llama-3.1-8b-instant`) |
@@ -250,7 +251,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite has **31 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), and provider-failure fallback.
+The suite has **33 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), no-key web fallback (DuckDuckGo/Wikipedia), and provider-failure fallback.
 
 ---
 

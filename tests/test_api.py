@@ -24,6 +24,7 @@ def client(tmp_path):
         database_path=str(tmp_path / "test.db"),
         jwt_secret="test-secret-at-least-32-characters",
         seed_demo_data=False,
+        web_fallback=False,
     )
     app = create_app(settings)
     with TestClient(app) as test_client:
@@ -230,3 +231,55 @@ def test_cohere_provider_parses_v2_response():
     result = asyncio.run(provider.generate("hello from rag"))
     assert result == "cohere answer"
     assert seen["url"].endswith("/v2/chat")
+
+
+def test_web_fallback_via_duckduckgo_when_no_provider():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "api.duckduckgo.com" in str(request.url)
+        return httpx.Response(
+            200,
+            json={
+                "AbstractText": "Narendra Modi is the prime minister of India since 2014.",
+                "AbstractSource": "Wikipedia",
+            },
+        )
+
+    router = LlmRouter(providers=[], transport=httpx.MockTransport(handler))
+    response = asyncio.run(
+        router.generate("who is the prime minister of india", query="who is the prime minister of india")
+    )
+    assert response.provider_used == "duckduckgo"
+    assert response.fallback_triggered is True
+    assert "Narendra Modi" in response.text
+
+
+def test_web_fallback_via_wikipedia_when_duckduckgo_empty():
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "api.duckduckgo.com" in url:
+            return httpx.Response(200, json={})
+        assert "en.wikipedia.org" in url
+        return httpx.Response(
+            200,
+            json={
+                "query": {
+                    "pages": [
+                        {
+                            "title": "Prime Minister of India",
+                            "extract": (
+                                "The prime minister of India is the head of government of India. "
+                                "Narendra Modi has held the office since 2014 and leads the cabinet."
+                            ),
+                        }
+                    ]
+                }
+            },
+        )
+
+    router = LlmRouter(providers=[], transport=httpx.MockTransport(handler))
+    response = asyncio.run(
+        router.generate("who is the prime minister of india", query="who is the prime minister of india")
+    )
+    assert response.provider_used == "wikipedia"
+    assert "Narendra Modi" in response.text
+    assert "Wikipedia" in response.text

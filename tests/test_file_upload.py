@@ -15,6 +15,7 @@ def client(tmp_path):
         jwt_secret="test-secret-at-least-32-characters",
         seed_demo_data=False,
         max_upload_mb=1.0,
+        web_fallback=False,
     )
     app = create_app(settings)
     with TestClient(app) as test_client:

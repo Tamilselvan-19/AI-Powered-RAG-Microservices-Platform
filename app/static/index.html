@@ -120,8 +120,8 @@
       <div class="panel" id="ingest-panel">
         <div class="ingest-form">
           <div class="form-group">
-            <label for="source-id">Document Source ID</label>
-            <input id="source-id" type="text" placeholder="e.g., refund-policy.txt (optional for files)" />
+            <label for="source-id">Document Source ID (pasted text only)</label>
+            <input id="source-id" type="text" placeholder="e.g., my-notes.txt" />
           </div>
           <div class="form-group">
             <label for="document-content">Document Content</label>
@@ -130,11 +130,12 @@
           <div class="form-group">
             <label for="file-input">📎 Add Files</label>
             <input id="file-input" type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.pdf,.docx" />
-            <p class="small-note">Supported: TXT, Markdown, PDF, DOCX, CSV, JSON, LOG. Files are extracted with open-source parsers (pypdf / python-docx) and chunked like pasted text. If you select one file, the Source ID above is used; with multiple files, each filename becomes its Source ID.</p>
+            <p class="small-note" id="file-selected">No files selected.</p>
+            <p class="small-note">Supported: TXT, Markdown, PDF, DOCX, CSV, JSON, LOG. Files are extracted with open-source parsers (pypdf / python-docx) and chunked like pasted text. Each uploaded file uses its own filename as its Source ID.</p>
           </div>
           <div class="row">
             <button class="primary" id="ingest-btn" type="button">Ingest Text</button>
-            <button class="secondary" id="file-btn" type="button">📎 Add Files / Ingest</button>
+            <button class="secondary" id="file-btn" type="button">📎 Upload Files</button>
             <button class="secondary" id="seed-btn" type="button">Load Sample Docs</button>
           </div>
           <div class="result" id="ingest-result"></div>
@@ -151,7 +152,7 @@
           <h2 style="margin-bottom:12px;">Service status</h2>
           <pre id="status-json" style="white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:13px;padding:16px;overflow:auto;">Loading…</pre>
           <div class="row"><button class="secondary" id="refresh-status" type="button">Refresh</button></div>
-          <p class="small-note">No provider configured? The app still answers from retrieved documents in local-extractive mode. Add GROQ_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or OPENCODE_BASE_URL to enable generative responses.</p>
+          <p class="small-note">No provider configured? Document questions are answered from retrieved chunks (local-extractive), and general factual questions fall back to DuckDuckGo/Wikipedia. Add GROQ_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, SAMBANOVA_API_KEY, COHERE_API_KEY, OPENAI_API_KEY, or OPENCODE_BASE_URL to enable generative responses.</p>
         </div>
       </div>
     </section>
@@ -275,6 +276,18 @@
       }
     });
 
+    document.getElementById('file-input').addEventListener('change', (event) => {
+      const files = Array.from(event.target.files || []);
+      const label = document.getElementById('file-selected');
+      if (!files.length) {
+        label.textContent = 'No files selected.';
+        return;
+      }
+      label.textContent = files
+        .map((file) => `${file.name} (${(file.size / 1024).toFixed(1)} KB)`)
+        .join(' • ');
+    });
+
     document.getElementById('file-btn').addEventListener('click', async () => {
       const fileInput = document.getElementById('file-input');
       const files = Array.from(fileInput.files || []);
@@ -291,14 +304,11 @@
           try {
             const formData = new FormData();
             formData.append('file', file);
-            if (files.length === 1) {
-              const sourceId = document.getElementById('source-id').value.trim();
-              if (sourceId) formData.append('sourceId', sourceId);
-            }
             const response = await fetch(`${API}/ingest/file`, { method: 'POST', body: formData });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || 'Upload failed');
-            lines.push(`✅ ${escapeHtml(data.filename)} → ${escapeHtml(data.sourceId)} (${escapeHtml(data.chunksCreated)} chunks)`);
+            const sizeKb = data.sizeBytes ? ` • ${(data.sizeBytes / 1024).toFixed(1)} KB` : '';
+            lines.push(`✅ ${escapeHtml(data.filename)} → Source ID: ${escapeHtml(data.sourceId)} (${escapeHtml(data.chunksCreated)} chunks${sizeKb})`);
           } catch (error) {
             lines.push(`❌ ${escapeHtml(file.name)}: ${escapeHtml(error.message)}`);
           }
@@ -307,7 +317,7 @@
         loadStatus();
       } finally {
         btn.disabled = false;
-        btn.textContent = '📎 Add Files / Ingest';
+        btn.textContent = '📎 Upload Files';
       }
     });
 

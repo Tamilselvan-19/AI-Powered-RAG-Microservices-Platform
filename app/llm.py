@@ -140,10 +140,10 @@ def local_direct_answer(query: str) -> str:
     if arithmetic:
         return arithmetic
     return (
-        "No live LLM provider is configured yet, and no matching document context was found. "
-        "Set GROQ_API_KEY (free tier), OPENAI_API_KEY, OPENROUTER_API_KEY, or OPENCODE_BASE_URL "
-        "in the deployment environment to enable generative answers. You can still ingest documents "
-        "and use grounded retrieval answers."
+        "No live LLM provider is configured yet, and no matching document or web result was found. "
+        "Set GROQ_API_KEY (free tier), GEMINI_API_KEY, OPENROUTER_API_KEY, SAMBANOVA_API_KEY, "
+        "COHERE_API_KEY, OPENAI_API_KEY, or OPENCODE_BASE_URL in the deployment environment to enable "
+        "generative answers. You can still ingest documents and use grounded retrieval answers."
     )
 
 
@@ -449,6 +449,112 @@ def build_providers(
     return ordered
 
 
+@dataclass
+class WebKnowledgeProvider:
+    """No-key factual fallback using DuckDuckGo Instant Answers + Wikipedia.
+
+    Used only for general (non-RAG) questions when no live LLM provider is
+    configured. RAG questions with document context never fall through to the
+    web, so grounded answers stay grounded.
+    """
+
+    timeout: float = 8.0
+    transport: httpx.AsyncBaseTransport | None = None
+
+    def _headers(self) -> dict[str, str]:
+        return {"User-Agent": "AI-Powered-RAG-Microservices-Platform/2.0 (educational demo)"}
+
+    @staticmethod
+    def _clean(text: str, limit: int) -> str:
+        cleaned = re.sub(r"<[^>]+>", " ", text or "")
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return cleaned[:limit].strip()
+
+    async def _duckduckgo(self, query: str) -> str | None:
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.timeout, transport=self.transport, headers=self._headers()
+            ) as client:
+                response = await client.get(
+                    "https://api.duckduckgo.com/",
+                    params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
+                )
+                if response.status_code >= 400:
+                    return None
+                payload = response.json()
+        except Exception:
+            return None
+
+        if not isinstance(payload, dict):
+            return None
+        for key in ("AbstractText", "Answer", "Definition"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                cleaned = self._clean(value, 900)
+                if len(cleaned) >= 20:
+                    source = payload.get("AbstractSource") or "DuckDuckGo"
+                    return f"{cleaned} (Source: {source})"
+        return None
+
+    async def _wikipedia(self, query: str) -> str | None:
+        try:
+            async with httpx.AsyncClient(
+                timeout=self.timeout, transport=self.transport, headers=self._headers()
+            ) as client:
+                response = await client.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "format": "json",
+                        "formatversion": "2",
+                        "generator": "search",
+                        "gsrsearch": query,
+                        "gsrlimit": "1",
+                        "prop": "extracts",
+                        "explaintext": "1",
+                        "exintro": "1",
+                        "redirects": "1",
+                    },
+                )
+                if response.status_code >= 400:
+                    return None
+                payload = response.json()
+        except Exception:
+            return None
+
+        try:
+            pages = payload["query"]["pages"]
+        except Exception:
+            return None
+        if not pages:
+            return None
+        page = pages[0]
+        extract = page.get("extract") if isinstance(page, dict) else None
+        if not isinstance(extract, str):
+            return None
+        cleaned = self._clean(extract, 900)
+        if len(cleaned) < 80:
+            return None
+        title = page.get("title") if isinstance(page.get("title"), str) else "Wikipedia"
+        return f"{cleaned} (Source: Wikipedia — {title})"
+
+    async def answer(self, query: str) -> tuple[str, str] | None:
+        text = (query or "").strip()
+        if len(text) < 3:
+            return None
+        if re.match(r"^(hi|hello|hey)\b", text.lower()):
+            return None
+        if _safe_arithmetic(text):
+            return None
+        duck_result = await self._duckduckgo(text)
+        if duck_result:
+            return "duckduckgo", duck_result
+        wiki_result = await self._wikipedia(text)
+        if wiki_result:
+            return "wikipedia", wiki_result
+        return None
+
+
 class LlmRouter:
     """Provider router with retry, a small circuit breaker, and local fallback."""
 
@@ -457,18 +563,32 @@ class LlmRouter:
         providers: list[Any] | None = None,
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        web_fallback: bool = True,
+        web_provider: WebKnowledgeProvider | None = None,
     ):
         self.providers = providers if providers is not None else build_providers(timeout=timeout, transport=transport)
         self.transport = transport
         self.timeout = timeout
+        if web_provider is not None:
+            self.web_provider: WebKnowledgeProvider | None = web_provider
+        elif web_fallback:
+            self.web_provider = WebKnowledgeProvider(timeout=min(float(timeout), 10.0), transport=transport)
+        else:
+            self.web_provider = None
 
     @classmethod
     def from_env(
         cls,
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        web_fallback: bool = True,
     ) -> "LlmRouter":
-        return cls(providers=build_providers(timeout=timeout, transport=transport), timeout=timeout, transport=transport)
+        return cls(
+            providers=build_providers(timeout=timeout, transport=transport),
+            timeout=timeout,
+            transport=transport,
+            web_fallback=web_fallback,
+        )
 
     def status(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
@@ -524,6 +644,18 @@ class LlmRouter:
                 provider_used="local-extractive",
                 fallback_triggered=True,
             )
+        if self.web_provider is not None:
+            try:
+                web_result = await self.web_provider.answer(effective_query)
+            except Exception:
+                web_result = None
+            if web_result:
+                provider_name, web_text = web_result
+                return LlmResponse(
+                    text=web_text,
+                    provider_used=provider_name,
+                    fallback_triggered=True,
+                )
         return LlmResponse(
             text=local_direct_answer(effective_query),
             provider_used="local-fallback",

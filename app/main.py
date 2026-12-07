@@ -50,7 +50,11 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
     db.init_db(settings.database_path)
     vectorstore = VectorStore(settings.database_path)
     classifier = IntentClassifier()
-    llm_router = LlmRouter.from_env(timeout=settings.llm_timeout_seconds, transport=llm_transport)
+    llm_router = LlmRouter.from_env(
+        timeout=settings.llm_timeout_seconds,
+        transport=llm_transport,
+        web_fallback=settings.web_fallback,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -136,6 +140,7 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
             "fileIngestion": "/api/ingest/file",
             "supportedUploadExtensions": sorted(SUPPORTED_EXTENSIONS),
             "maxUploadMb": settings.max_upload_mb,
+            "webFallback": settings.web_fallback,
         }
 
     @app.get("/actuator/health")

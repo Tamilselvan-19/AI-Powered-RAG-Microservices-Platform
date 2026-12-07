@@ -47,6 +47,7 @@ class Settings:
     seed_demo_data: bool = False
     llm_timeout_seconds: float = 30.0
     max_upload_mb: float = 10.0
+    web_fallback: bool = True
     _ephemeral_jwt_secret: str | None = field(default=None, repr=False)
 
     @classmethod
@@ -74,6 +75,7 @@ class Settings:
             seed_demo_data=_env_bool("SEED_DEMO_DATA", False),
             llm_timeout_seconds=_env_float("LLM_TIMEOUT_SECONDS", 30.0),
             max_upload_mb=_env_float("MAX_UPLOAD_MB", 10.0),
+            web_fallback=_env_bool("WEB_FALLBACK", True) and not _env_bool("DISABLE_WEB_FALLBACK", False),
         )
 
     @property
