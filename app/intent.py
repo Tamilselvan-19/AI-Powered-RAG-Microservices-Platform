@@ -93,34 +93,65 @@ class IntentClassifier:
         if not normalized:
             return IntentDecision(Intent.DIRECT_LLM, "empty query")
 
-        for pattern in GENERAL_PATTERNS:
-            if pattern.search(normalized):
-                return IntentDecision(Intent.DIRECT_LLM, "matched general pattern")
-
-        for word in sorted(GENERAL_WORDS, key=len, reverse=True):
-            if re.search(r"\b" + re.escape(word) + r"\b", normalized):
-                return IntentDecision(Intent.DIRECT_LLM, f"matched general word: {word}")
-
+        results = []
+        coverage = 0.0
         if vectorstore is not None:
             try:
                 results = vectorstore.search(normalized, top_k=5, threshold=0.0)
             except Exception:
                 results = []
             if results:
-                best = results[0]
-                coverage = _content_coverage(normalized, best.text)
-                if best.score >= self.rag_floor or (coverage >= 0.5 and best.score >= 0.05):
+                coverage = _content_coverage(normalized, results[0].text)
+                # A strong document match wins over broad "why/which/what"
+                # general-question patterns (e.g. "Why is FastAPI fast?"
+                # after uploading the FastAPI README).
+                if coverage >= 0.5 and results[0].score >= 0.05:
+                    best = results[0]
                     return IntentDecision(
                         Intent.RAG_QUERY,
-                        f"semantic score {best.score:.3f}, content coverage {coverage:.2f}",
+                        f"strong content coverage {coverage:.2f}, semantic score {best.score:.3f}",
                         best_score=best.score,
                         top_source_id=best.source_id,
                     )
+
+        for pattern in GENERAL_PATTERNS:
+            if pattern.search(normalized):
+                if results:
+                    best = results[0]
+                    return IntentDecision(
+                        Intent.DIRECT_LLM,
+                        "matched general pattern",
+                        best_score=best.score,
+                        top_source_id=best.source_id,
+                    )
+                return IntentDecision(Intent.DIRECT_LLM, "matched general pattern")
+
+        for word in sorted(GENERAL_WORDS, key=len, reverse=True):
+            if re.search(r"\b" + re.escape(word) + r"\b", normalized):
+                if results:
+                    best = results[0]
+                    return IntentDecision(
+                        Intent.DIRECT_LLM,
+                        f"matched general word: {word}",
+                        best_score=best.score,
+                        top_source_id=best.source_id,
+                    )
+                return IntentDecision(Intent.DIRECT_LLM, f"matched general word: {word}")
+
+        if results:
+            best = results[0]
+            if best.score >= self.rag_floor:
                 return IntentDecision(
-                    Intent.DIRECT_LLM,
-                    f"best semantic score {best.score:.3f} below floor",
+                    Intent.RAG_QUERY,
+                    f"semantic score {best.score:.3f}, content coverage {coverage:.2f}",
                     best_score=best.score,
                     top_source_id=best.source_id,
                 )
+            return IntentDecision(
+                Intent.DIRECT_LLM,
+                f"best semantic score {best.score:.3f} below floor",
+                best_score=best.score,
+                top_source_id=best.source_id,
+            )
 
         return IntentDecision(Intent.DIRECT_LLM, "no relevant docs found")
