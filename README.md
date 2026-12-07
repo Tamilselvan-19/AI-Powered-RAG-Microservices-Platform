@@ -1,5 +1,7 @@
 # 🧠 AI-Powered RAG Microservices Platform
 
+> **Legacy implementation — start with the Python version:** This repository preserves the original Java/Spring Boot implementation for reference. The current, actively measured Python implementation is **[AI-RAG-Services](https://github.com/Tamilselvan-19/AI-RAG-Services)** — see its README results table for the labeled retrieval evaluation, chunk/threshold/backend experiments, OCR measurements, and failure analysis. Please use that repository for new work.
+
 <div align="center">
 
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)
