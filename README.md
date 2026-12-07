@@ -188,9 +188,9 @@ Request bodies also accept snake_case aliases (`source_id`, `conversation_id`) a
 | `WEB_FALLBACK` | No-key DuckDuckGo/Wikipedia answers for general questions when no LLM provider is set (default `true`; set `false` or `DISABLE_WEB_FALLBACK=true` to turn off) |
 | `ALLOWED_ORIGINS` | CORS origins (default `*` for the demo) |
 | `LLM_PROVIDER_PRIORITY` | Provider order, e.g. `groq,openrouter,opencode` |
-| `GROQ_API_KEY`, `GROQ_MODEL` | Groq (default model `llama-3.1-8b-instant`) |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Groq (default model `openai/gpt-oss-20b`) |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | OpenAI (default `gpt-4o-mini`) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini via its OpenAI-compatible endpoint (default `gemini-2.5-flash`) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Google Gemini via its OpenAI-compatible endpoint (default `gemini-3.5-flash-lite`) |
 | `SAMBANOVA_API_KEY`, `SAMBANOVA_MODEL` | SambaNova (default `Meta-Llama-3.1-8B-Instruct`) |
 | `COHERE_API_KEY`, `COHERE_MODEL` | Cohere v2 chat (default `command-a-08-2025`) |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | OpenRouter |
