@@ -14,7 +14,8 @@ An all-Python rebuild of the original Spring Boot RAG platform using **FastAPI**
 - **No-key retrieval** — documents are chunked and searched locally with SQLite-backed TF-IDF (word + character n-grams). No embedding API key and no 90 MB model download.
 - **Pluggable LLM router** — Groq, OpenAI, OpenRouter, Mistral, any OpenAI-compatible endpoint, or the **OpenCode agent API**, with retry + circuit-breaker fallback.
 - **Works without keys** — if no live provider is configured, RAG answers are composed extractively from the best matching document sentences.
-- **JWT auth** — register/login issue HS256 JWTs; passwords are hashed with PBKDF2-HMAC-SHA256.
+- **Concise, readable answers** - prompts cap answers at 70 words, provider output is normalized and hard-capped, and the dashboard renders basic Markdown (bold, lists, code) with source chips.
+- **JWT auth** - register/login issue HS256 JWTs; passwords are hashed with PBKDF2-HMAC-SHA256.
 - **Chat history + events** — conversations are persisted in SQLite; `document.ingested` and `query.processed` events are recorded and exposed at `/api/events` (Kafka replaced by a DB event log for single-service deploys).
 - **Built-in dashboard** — the same chat / ingest / history UI concept, now in `app/static/index.html` with relative API URLs (works locally and deployed).
 
@@ -185,6 +186,8 @@ Request bodies also accept snake_case aliases (`source_id`, `conversation_id`) a
 | `REQUIRE_AUTH` | `true` to require Bearer tokens for query/ingest/chat |
 | `SEED_DEMO_DATA` | `true` to preload sample documents when the store is empty |
 | `MAX_UPLOAD_MB` | Max uploaded file size for `/api/ingest/file` (default `10`) |
+| `MAX_ANSWER_CHARS` | Hard cap for generated answers (default `700`) |
+| `LLM_MAX_TOKENS` | Provider completion cap (default `512`) |
 | `WEB_FALLBACK` | No-key DuckDuckGo/Wikipedia answers for general questions when no LLM provider is set (default `true`; set `false` or `DISABLE_WEB_FALLBACK=true` to turn off) |
 | `ALLOWED_ORIGINS` | CORS origins (default `*` for the demo) |
 | `LLM_PROVIDER_PRIORITY` | Provider order, e.g. `groq,openrouter,opencode` |
@@ -251,7 +254,19 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite has **33 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), no-key web fallback (DuckDuckGo/Wikipedia), and provider-failure fallback.
+The suite has **67 tests** covering auth, text + file ingestion (TXT/Markdown/CSV/JSON/LOG/PDF/DOCX), retrieval, intent routing, chat history, chunking, upload limits, provider wiring (Groq/Gemini/OpenRouter/SambaNova/Cohere/OpenCode), no-key web fallback (DuckDuckGo/Wikipedia), provider-failure fallback, and answer-quality cases (concise output, Markdown cleanup, source ranking, missing-subpolicy refusal, camelCase/synonym retrieval, prompt-injection/XSS handling, and history persistence).
+
+### 30-case live evaluation
+
+With the app running, run the varied end-to-end suite:
+
+```bash
+python scripts/eval_30.py --base-url http://127.0.0.1:8027
+# deployed, expecting live Groq/Gemini answers:
+python scripts/eval_30.py --base-url https://your-service.onrender.com --expect-live
+```
+
+It checks RAG facts, numeric answers, paraphrases, unknown questions, general knowledge, math, all seven upload parsers, upload guards, path traversal, validation, prompt injection, XSS reflection, sources, history, and auth. It writes a Markdown critique and JSON record under `reports/`.
 
 ---
 

@@ -13,7 +13,7 @@ from . import db
 from .config import Settings
 from .file_ingest import SUPPORTED_EXTENSIONS, FileIngestError, extract_text, normalize_source_id
 from .intent import Intent, IntentClassifier
-from .llm import LlmRouter
+from .llm import MAX_ANSWER_CHARS, LlmRouter
 from .schemas import AuthRequest, ChatRequest, IngestRequest, QueryRequest
 from .security import bearer_token, create_token, decode_token, hash_password, verify_password
 from .vectorstore import VectorStore
@@ -107,18 +107,18 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
         return {"token": token, "accessToken": token, "username": username}
 
     def grounded_prompt(context: str, query: str) -> str:
+        context = (context or "").strip()[:2400]
         return (
-            "You are a technical support assistant. Use ONLY the provided context to answer. "
-            "Be specific and quote exact numbers/facts. If the answer isn't in the context, say \"I don't know.\"\n\n"
+            "Answer the question using ONLY the context below.\n"
+            "Rules: be direct; use 1-3 short sentences (70 words max); no headings, "
+            "tables, or code fences; include an exact number only when it helps answer; "
+            "if the context does not contain the answer, reply exactly: "
+            "\"I don't have that information in my knowledge base.\"\n\n"
             f"CONTEXT:\n{context}\n\nQUESTION: {query}"
         )
 
     def chat_grounded_prompt(context: str, query: str) -> str:
-        return (
-            "Based ONLY on the following context, answer the question. "
-            "If the answer is not in the context, say 'I don't have that information in my knowledge base.'\n\n"
-            f"Context:\n{context}\n\nQuestion: {query}"
-        )
+        return grounded_prompt(context, query)
 
     @app.get("/", include_in_schema=False, response_model=None)
     def index() -> Any:
@@ -141,6 +141,8 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
             "supportedUploadExtensions": sorted(SUPPORTED_EXTENSIONS),
             "maxUploadMb": settings.max_upload_mb,
             "webFallback": settings.web_fallback,
+            "answerStyle": "concise",
+            "maxAnswerChars": MAX_ANSWER_CHARS,
         }
 
     @app.get("/actuator/health")
@@ -323,7 +325,7 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
                     "score": round(chunk.score, 4),
                     "excerpt": chunk.text[:240],
                 }
-                for chunk in chunks
+                for chunk in chunks[:3]
             ],
         }
 
@@ -334,15 +336,14 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
             return _error("Message cannot be empty", 400)
 
         conversation_id = payload.get_conversation_id() or f"conv-{uuid.uuid4().hex[:12]}"
-        chunks = vectorstore.search(message, top_k=5, threshold=0.0)
         decision = classifier.classify(message, vectorstore)
         rag_used = decision.intent == Intent.RAG_QUERY
+        chunks = vectorstore.search(message, top_k=5, threshold=0.0) if rag_used else []
         if rag_used:
             context = "\n\n".join(chunk.text for chunk in chunks)
             prompt = chat_grounded_prompt(context, message)
             intent_name = Intent.RAG_QUERY.value
         else:
-            chunks = []
             prompt = message
             intent_name = Intent.DIRECT_LLM.value
 
@@ -368,6 +369,14 @@ def create_app(settings: Settings | None = None, *, llm_transport: Any | None = 
             "providerUsed": llm_response.provider_used,
             "fallbackTriggered": llm_response.fallback_triggered,
             "conversationId": conversation_id,
+            "sources": [
+                {
+                    "sourceId": chunk.source_id,
+                    "score": round(chunk.score, 4),
+                    "excerpt": chunk.text[:240],
+                }
+                for chunk in chunks[:3]
+            ],
         }
 
     @app.get("/api/query/history/{conversation_id}")

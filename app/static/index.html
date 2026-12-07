@@ -49,6 +49,17 @@
     .message { max-width: 82%; padding: 13px 16px; border-radius: 16px; margin-bottom: 14px; line-height: 1.55; font-size: 15px; box-shadow: 0 2px 8px rgba(15,23,42,.05); }
     .message.user { margin-left: auto; background: #312e81; color: white; border-bottom-right-radius: 5px; }
     .message.bot { background: white; color: #1e293b; border: 1px solid #e2e8f0; border-bottom-left-radius: 5px; }
+    .message .md p { margin: 0 0 6px; }
+    .message .md p:last-child { margin-bottom: 0; }
+    .message .md .md-heading { font-weight: 700; margin: 2px 0 6px; font-size: 15px; }
+    .message .md ul, .message .md ol { margin: 5px 0 8px 20px; }
+    .message .md li { margin: 2px 0; }
+    .message .md strong { color: #0f172a; }
+    .message .md code { background: #eef2ff; color: #3730a3; padding: 1px 5px; border-radius: 5px; font-size: 13px; }
+    .message .md pre { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 8px; overflow-x: auto; margin: 6px 0; }
+    .message .md pre code { background: none; color: inherit; padding: 0; }
+    .message .md a { color: #4338ca; text-decoration: underline; }
+    .message .md .md-gap { height: 6px; }
     .meta { font-size: 12px; opacity: .72; margin-top: 8px; }
     .sources { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
     .source-chip { font-size: 11px; padding: 4px 8px; border-radius: 999px; background: #e0e7ff; color: #3730a3; }
@@ -171,6 +182,63 @@
       return div.innerHTML;
     }
 
+    function inlineMarkdown(value) {
+      return value
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    }
+
+    function renderMarkdown(text) {
+      const lines = escapeHtml(text || '').replace(/\r\n/g, '\n').split('\n');
+      let html = '';
+      let list = null;
+      let inCode = false;
+      const codeLines = [];
+      const closeList = () => {
+        if (list) { html += `</${list}>`; list = null; }
+      };
+      for (const line of lines) {
+        if (/^\s*```/.test(line)) {
+          if (inCode) {
+            html += `<pre><code>${codeLines.join('\n')}</code></pre>`;
+            codeLines.length = 0;
+            inCode = false;
+          } else {
+            closeList();
+            inCode = true;
+          }
+          continue;
+        }
+        if (inCode) { codeLines.push(line); continue; }
+        if (!line.trim()) { closeList(); html += '<div class="md-gap"></div>'; continue; }
+        const heading = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/);
+        if (heading) {
+          closeList();
+          html += `<div class="md-heading">${inlineMarkdown(heading[1])}</div>`;
+          continue;
+        }
+        const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
+        if (bullet) {
+          if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; }
+          html += `<li>${inlineMarkdown(bullet[1])}</li>`;
+          continue;
+        }
+        const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+        if (numbered) {
+          if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; }
+          html += `<li>${inlineMarkdown(numbered[1])}</li>`;
+          continue;
+        }
+        closeList();
+        html += `<p>${inlineMarkdown(line)}</p>`;
+      }
+      if (inCode) html += `<pre><code>${codeLines.join('\n')}</code></pre>`;
+      closeList();
+      return html || '<p></p>';
+    }
+
     document.querySelectorAll('.tab').forEach((tab) => {
       tab.addEventListener('click', () => switchTab(tab.dataset.tab));
     });
@@ -188,7 +256,8 @@
       const chips = sources.length
         ? `<div class="sources">${sources.map((s) => `<span class="source-chip">${escapeHtml(s.sourceId)} • ${Number(s.score || 0).toFixed(2)}</span>`).join('')}</div>`
         : '';
-      div.innerHTML = `<div>${escapeHtml(text)}</div>${chips}${meta ? `<div class="meta">${escapeHtml(meta)}</div>` : ''}`;
+      const body = isUser ? `<div>${escapeHtml(text)}</div>` : `<div class="md">${renderMarkdown(text)}</div>`;
+      div.innerHTML = `${body}${chips}${meta ? `<div class="meta">${escapeHtml(meta)}</div>` : ''}`;
       messagesEl.appendChild(div);
       messagesEl.scrollTop = messagesEl.scrollHeight;
       return div;
@@ -224,8 +293,12 @@
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || 'Request failed');
         hideTyping();
-        const meta = `Intent: ${data.intentUsed || data.intent} • Provider: ${data.providerUsed || data.provider}${data.fallbackTriggered ? ' • Local fallback' : ''}`;
-        addMessage(data.response || data.answer || 'No response returned.', false, meta);
+        const grounded = (data.intentUsed || data.intent) === 'RAG_QUERY';
+        const provider = String(data.providerUsed || data.provider || 'unknown')
+          .replace('local-extractive', 'local retrieval')
+          .replace('local-fallback', 'local fallback');
+        const meta = `${grounded ? 'Grounded answer' : 'General answer'} • ${provider}${data.fallbackTriggered ? ' • fallback' : ''}`;
+        addMessage(data.response || data.answer || 'No response returned.', false, meta, data.sources || []);
       } catch (error) {
         hideTyping();
         addMessage(`Sorry, I encountered an error: ${error.message}`, false, 'Error');

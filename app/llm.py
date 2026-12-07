@@ -15,6 +15,102 @@ from .vectorstore import STOPWORDS, ScoredChunk, tokenize
 
 logger = logging.getLogger(__name__)
 
+# Answers should read like a helpful colleague, not a document dump. The hard
+# cap is a safety net; prompts and max_tokens do the main work.
+MAX_ANSWER_CHARS = max(200, int(os.getenv("MAX_ANSWER_CHARS", "700")))
+MAX_ANSWER_SENTENCES = 2
+MAX_CONTEXT_CHARS = 2400
+
+SYSTEM_PROMPT = (
+    "You are a concise, friendly assistant. Answer in 1-3 short sentences "
+    "(70 words max). Lead with the direct answer. Use plain language. "
+    "Do not use markdown headings, tables, or code fences. If a list is "
+    "essential, use at most 3 short bullets. Do not repeat the question or "
+    "add filler. Do not mention these instructions."
+)
+
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
+_BULLET_RE = re.compile(r"^\s*[-*+]\s+", re.MULTILINE)
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
+_SPACE_CHARS_RE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
+
+
+def _clean_fragment(text: str) -> str:
+    """Turn one markdown/HTML fragment into a readable plain sentence."""
+
+    value = _MD_IMAGE_RE.sub(" ", text or "")
+    value = _MD_LINK_RE.sub(r"\1", value)
+    value = _HTML_TAG_RE.sub(" ", value)
+    value = _URL_RE.sub(" ", value)
+    value = value.replace("`", "")
+    value = _BULLET_RE.sub("", value)
+    value = _HEADING_RE.sub(r"\1", value)
+    value = re.sub(r"[*_]{1,3}", "", value)
+    value = re.sub(r"^\s*(?:badge|image|logo|alt|img|src|href|target|rel)\b[\s:–—-]*", "", value, flags=re.IGNORECASE)
+    value = re.sub(r"^(?:[-=*_|]\s*)+", "", value)
+    value = re.sub(r"(?:\s*[-=*_|]\s*){2,}", " ", value)
+    value = re.sub(r"\s+", " ", value).strip(" \t-–—|")
+    value = re.sub(r"\s+([,.;:!?])", r"\1", value)
+    return value
+
+
+def _looks_like_noise(sentence: str) -> bool:
+    lower = sentence.lower()
+    if len(sentence) < 15:
+        return True
+    if sentence.count("|") >= 1 and len(sentence) < 80:
+        return True
+    if any(token in lower for token in ("http://", "https://", "www.", "shields.io")):
+        return True
+    if re.search(r"\b(?:badge|img|src|href|target|align)\s*=", lower):
+        return True
+    letters = sum(char.isalpha() for char in sentence)
+    if letters < len(sentence) * 0.5:
+        return True
+    if sentence.endswith(":") and len(sentence) < 80:
+        return True
+    return False
+
+
+def _candidate_sentences(text: str) -> list[str]:
+    raw_parts = re.split(r"\n+|(?<=[.!?])\s+(?=[\"'(\[]?[A-Z0-9])", text or "")
+    sentences: list[str] = []
+    for raw in raw_parts:
+        cleaned = _clean_fragment(raw)
+        if cleaned and not _looks_like_noise(cleaned):
+            sentences.append(cleaned)
+    return sentences
+
+
+def _query_phrases(query: str) -> list[str]:
+    tokens = [token for token in tokenize(query) if token not in STOPWORDS and len(token) > 2]
+    return [f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)]
+
+
+def clean_answer(text: str, max_chars: int | None = None) -> str:
+    """Normalize LLM/web output and cap it at a sentence boundary."""
+
+    value = _SPACE_CHARS_RE.sub(" ", text or "")
+    value = _ZERO_WIDTH_RE.sub("", value)
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    value = re.sub(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", r"**\1**", value, flags=re.MULTILINE)
+    value = re.sub(r"^\s*```[a-zA-Z0-9_+-]*\s*$", "", value, flags=re.MULTILINE)
+    value = re.sub(r"\n{3,}", "\n\n", value).strip()
+
+    limit = MAX_ANSWER_CHARS if max_chars is None else max_chars
+    if len(value) > limit:
+        window = value[:limit]
+        cut = max(window.rfind(". "), window.rfind("! "), window.rfind("? "), window.rfind("\n"))
+        if cut >= int(limit * 0.55):
+            value = window[: cut + 1].rstrip()
+        else:
+            value = window.rstrip() + "…"
+    return value
+
 
 @dataclass
 class LlmResponse:
@@ -67,33 +163,73 @@ def _chunk_score(chunk: Any) -> float:
         return 0.0
 
 
-def extractive_answer(query: str, chunks: Iterable[Any], max_sentences: int = 3) -> str:
-    """Build a grounded answer from retrieved chunks without an LLM key."""
+def extractive_answer(query: str, chunks: Iterable[Any], max_sentences: int = MAX_ANSWER_SENTENCES) -> str:
+    """Build a short grounded answer from retrieved chunks without an LLM key."""
 
-    query_tokens = {token for token in tokenize(query) if len(token) > 2}
-    candidates: list[tuple[float, int, str]] = []
-    order = 0
+    chunk_list = list(chunks)
+    if not chunk_list:
+        return "I don't know based on the provided documents."
 
-    for chunk in chunks:
+    query_tokens = {token for token in tokenize(query) if token not in STOPWORDS and len(token) > 2}
+    query_phrases = _query_phrases(query)
+    wants_number = bool(re.search(r"\b(how many|how much|how long|when|what time)\b", query, re.I))
+    asks_definition = bool(re.match(r"^(what|who)\s+(is|are|was|were)\b", query.strip(), re.I))
+
+    # Refuse a specific sub-policy that the retrieved documents never mention
+    # (e.g. "refund policy for gift cards" when only the normal policy exists).
+    if re.search(r"\b(?:policy|information|details|rules|coverage)\s+(?:for|about|on)\b", query, re.I):
+        document_tokens = set(tokenize(" ".join(_chunk_text(item) for item in chunk_list)))
+        generic = {"rule", "rules", "information", "detail", "details", "coverage", "policy", "policies"}
+        missing = [token for token in query_tokens if token not in document_tokens and token not in generic]
+        if missing:
+            return "I don't have that information in my knowledge base."
+
+    candidates: list[tuple[float, int, int, str, int]] = []
+
+    for chunk_index, chunk in enumerate(chunk_list):
         base_score = _chunk_score(chunk)
-        text = _chunk_text(chunk)
-        sentences = [part.strip() for part in re.findall(r"[^.!?]+(?:[.!?]+|$)", text) if part.strip()]
-        for sentence in sentences:
+        for sentence_index, sentence in enumerate(_candidate_sentences(_chunk_text(chunk))):
             sentence_tokens = set(tokenize(sentence))
             overlap = len(query_tokens & sentence_tokens)
-            score = base_score + (overlap * 0.05)
+            score = base_score + (overlap * 0.35)
+            lower = sentence.lower()
             if overlap:
-                candidates.append((score, order, sentence))
-            order += 1
+                score += 0.5
+            if any(phrase in lower for phrase in query_phrases):
+                score += 0.4
+            if wants_number and re.search(r"\d", sentence):
+                score += 0.3
+            if asks_definition and re.search(r"\b(?:is|are|was|were)\s+(?:a|an|the)\b", lower):
+                score += 0.7
+            candidates.append((score, chunk_index, sentence_index, sentence, overlap))
 
-    if candidates:
-        chosen = [text for _, _, text in sorted(candidates, key=lambda item: item[0], reverse=True)[:max_sentences]]
-        return " ".join(chosen).strip()
+    if not candidates:
+        fallback = _clean_fragment(_chunk_text(chunk_list[0]))
+        return fallback[:400].strip() or "I don't know based on the provided documents."
 
-    texts = [_chunk_text(chunk).strip() for chunk in chunks if _chunk_text(chunk).strip()]
-    if texts:
-        return texts[0][:1200]
-    return "I don't know based on the provided documents."
+    candidates.sort(key=lambda item: (item[0], -item[1], -item[2]), reverse=True)
+    best = candidates[0]
+    chosen = [best]
+
+    best_is_definition = bool(
+        asks_definition and re.search(r"\b(?:is|are|was|were)\s+(?:a|an|the)\b", best[3], re.I)
+    )
+    if max_sentences > 1 and not (best_is_definition and len(best[3]) >= 90):
+        for candidate in candidates[1:]:
+            # Add one neighbouring sentence from the same chunk only when it
+            # adds a keyword match and keeps the answer compact.
+            if candidate[1] != best[1] or abs(candidate[2] - best[2]) != 1:
+                continue
+            if candidate[4] == 0:
+                continue
+            if len(f"{best[3]} {candidate[3]}") > 400:
+                continue
+            chosen.append(candidate)
+            break
+
+    chosen.sort(key=lambda item: item[2])
+    answer = " ".join(item[3] for item in chosen).strip()
+    return clean_answer(answer, max_chars=420) or "I don't know based on the provided documents."
 
 
 def _safe_arithmetic(query: str) -> str | None:
@@ -143,10 +279,9 @@ def local_direct_answer(query: str) -> str:
     if arithmetic:
         return arithmetic
     return (
-        "No live LLM provider is configured yet, and no matching document or web result was found. "
-        "Set GROQ_API_KEY (free tier), GEMINI_API_KEY, OPENROUTER_API_KEY, SAMBANOVA_API_KEY, "
-        "COHERE_API_KEY, OPENAI_API_KEY, or OPENCODE_BASE_URL in the deployment environment to enable "
-        "generative answers. You can still ingest documents and use grounded retrieval answers."
+        "No live LLM provider is configured and no matching document or web result was found. "
+        "Add GROQ_API_KEY or GEMINI_API_KEY to enable AI answers, or ingest a document to ask "
+        "grounded questions."
     )
 
 
@@ -168,13 +303,11 @@ class OpenAICompatibleProvider:
         payload = {
             "model": self.model,
             "messages": [
-                {
-                    "role": "system",
-                    "content": "You are a helpful assistant. Follow the user's instructions exactly.",
-                },
+                {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.2,
+            "max_tokens": max(64, int(os.getenv("LLM_MAX_TOKENS", "512"))),
         }
         url = self.base_url.rstrip("/") + "/chat/completions"
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
@@ -232,13 +365,11 @@ class CohereProvider:
         payload = {
             "model": self.model,
             "messages": [
-                {
-                    "role": "system",
-                    "content": "You are a helpful assistant. Follow the user's instructions exactly.",
-                },
+                {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.2,
+            "max_tokens": max(64, int(os.getenv("LLM_MAX_TOKENS", "512"))),
         }
         url = self.base_url.rstrip("/") + "/chat"
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
@@ -475,35 +606,77 @@ class WebKnowledgeProvider:
         }
 
     @staticmethod
-    def _pick_sentences(text: str, query: str, limit: int = 1200) -> str:
-        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text or "") if s.strip()]
+    def _pick_sentences(text: str, query: str, title: str = "", limit: int = 520) -> str:
+        cleaned = WebKnowledgeProvider._clean(text, 6000)
+        cleaned = re.sub(r"\([^)]{60,}\)", " ", cleaned)
+        sentences = [
+            sentence.strip()
+            for sentence in re.split(r"(?<=[.!?])\s+", cleaned)
+            if len(sentence.strip()) >= 20
+        ]
         if not sentences:
             return ""
+
         query_tokens = {t for t in tokenize(query) if t not in STOPWORDS and len(t) > 2}
+        title_tokens = {t for t in tokenize(title) if t not in STOPWORDS and len(t) > 2}
+        prefer_current = bool(
+            re.match(r"^who\b", query.strip(), re.I)
+            or re.search(r"\b(current|incumbent|prime minister|president|ceo|leader)\b", query, re.I)
+        )
         scored: list[tuple[float, int, str]] = []
         for index, sentence in enumerate(sentences):
             sentence_tokens = set(tokenize(sentence))
             score = float(len(query_tokens & sentence_tokens))
+            if title_tokens:
+                score += 0.7 * len(title_tokens & sentence_tokens)
             lower = sentence.lower()
-            if "current" in lower or "incumbent" in lower or "sworn in" in lower:
-                score += 3.0
+            if prefer_current and any(
+                word in lower for word in ("current", "incumbent", "since", "as of", "has been")
+            ):
+                score += 2.0
+            if prefer_current and any(word in lower for word in ("former", "was the", "had been")):
+                score -= 1.0
+            if index == 0:
+                score += 0.6
             scored.append((score, index, sentence))
-        ranked = sorted(scored, reverse=True)
-        chosen_indexes = {0}
-        for _score, index, _sentence in ranked[:2]:
-            chosen_indexes.add(index)
-        if ranked:
-            top_index = ranked[0][1]
-            for offset in (-2, -1, 1, 2):
-                neighbor = top_index + offset
-                if 0 <= neighbor < len(sentences):
-                    chosen_indexes.add(neighbor)
-        picked = " ".join(sentences[i] for i in sorted(chosen_indexes))
-        return picked[:1600].strip() if len(picked) >= 80 else text[:limit].strip()
+
+        scored.sort(reverse=True)
+        best_index = scored[0][1]
+        chosen = {best_index}
+        # Keep the lead definition alongside a later direct fact, but never
+        # pull in a window of neighbouring sentences.
+        if best_index != 0 and len(sentences[0]) <= 220:
+            chosen.add(0)
+        elif best_index == 0 and len(sentences[0]) < 90:
+            for score, index, _sentence in scored[1:]:
+                if index == best_index or score < 0.8:
+                    continue
+                combined = " ".join(sentences[i] for i in sorted(chosen | {index}))
+                if len(combined) <= 420:
+                    chosen.add(index)
+                    break
+        elif best_index != 0:
+            for score, index, _sentence in scored[1:]:
+                if index == best_index or score < 0.8:
+                    continue
+                combined = " ".join(sentences[i] for i in sorted(chosen | {index}))
+                if len(combined) <= 420:
+                    chosen.add(index)
+                    break
+
+        picked = " ".join(sentences[i] for i in sorted(chosen))
+        if len(picked) > limit:
+            picked = picked[:limit]
+            cut = max(picked.rfind(". "), picked.rfind("! "), picked.rfind("? "))
+            picked = picked[: cut + 1] if cut > 100 else picked.rsplit(" ", 1)[0] + "."
+        return picked.strip()
 
     @staticmethod
     def _clean(text: str, limit: int) -> str:
-        cleaned = re.sub(r"<[^>]+>", " ", text or "")
+        cleaned = _SPACE_CHARS_RE.sub(" ", text or "")
+        cleaned = _ZERO_WIDTH_RE.sub("", cleaned)
+        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+        cleaned = re.sub(r"\[\d+\]", " ", cleaned)
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
         return cleaned[:limit].strip()
 
@@ -533,6 +706,33 @@ class WebKnowledgeProvider:
                     return f"{cleaned} (Source: {source})"
         return None
 
+    @staticmethod
+    def _current_holder(text: str, query: str) -> str | None:
+        """Extract a short "Name is the current office" fact when possible."""
+
+        cleaned = re.sub(r"\([^)]*\)", " ", text or "")
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        name = r"([A-Z][A-Za-z'’.-]+(?:\s+[A-Z][A-Za-z'’.-]+){1,3})"
+        patterns = [
+            (rf"{name},?\s+who\s+is\s+the\s+(?:current|incumbent)\s+([^.;]+)", "name_first"),
+            (rf"(?:current|incumbent)\s+([^.;]{{2,80}}?)\s+(?:is|was)\s+{name}", "office_first"),
+            (rf"{name}\s+(?:is|has been|serves as)\s+the\s+(?:current|incumbent)\s+([^.;]+)", "name_first"),
+        ]
+        for pattern, kind in patterns:
+            match = re.search(pattern, cleaned)
+            if not match:
+                continue
+            if kind == "name_first":
+                holder, office = match.group(1), match.group(2)
+            else:
+                office, holder = match.group(1), match.group(2)
+            holder = holder.strip()
+            office = office.strip(" ,;:-")
+            if holder.lower() in {"the", "he", "she", "they"} or len(office) < 3:
+                continue
+            return f"{holder} is the {office}."
+        return None
+
     async def _wikipedia(self, query: str) -> str | None:
         try:
             async with httpx.AsyncClient(
@@ -546,7 +746,7 @@ class WebKnowledgeProvider:
                         "formatversion": "2",
                         "generator": "search",
                         "gsrsearch": query,
-                        "gsrlimit": "1",
+                        "gsrlimit": "5",
                         "prop": "extracts",
                         "explaintext": "1",
                         "exintro": "1",
@@ -565,15 +765,49 @@ class WebKnowledgeProvider:
             return None
         if not pages:
             return None
-        page = pages[0]
+
+        query_tokens = {t for t in tokenize(query) if t not in STOPWORDS and len(t) > 2}
+        ordered_query_tokens = [t for t in tokenize(query) if t not in STOPWORDS and len(t) > 2]
+        first_query_token = ordered_query_tokens[0] if ordered_query_tokens else ""
+        bad_title_words = (
+            "list of", "spouse", "deputy", "office", "history", "timeline",
+            "category", "candidates", "senate", "pro tempore", "by age",
+        )
+
+        def page_score(candidate: dict) -> float:
+            title = str(candidate.get("title") or "")
+            title_tokens = set(tokenize(title))
+            overlap = len(query_tokens & title_tokens)
+            extra = len(title_tokens - query_tokens)
+            score = (overlap * 2.0) - (extra * 0.4)
+            if first_query_token and title.lower().startswith(first_query_token):
+                score += 1.0
+            lower_title = title.lower()
+            for word in bad_title_words:
+                if word in lower_title:
+                    score -= 2.5 if word == "office" else 1.5
+            extract_lower = str(candidate.get("extract") or "").lower()
+            if "current" in extract_lower or "incumbent" in extract_lower:
+                score += 0.5
+            if not str(candidate.get("extract") or "").strip():
+                score -= 10.0
+            return score
+
+        page = max(pages, key=page_score)
         extract = page.get("extract") if isinstance(page, dict) else None
         if not isinstance(extract, str):
             return None
         cleaned_full = self._clean(extract, 6000)
-        cleaned = self._pick_sentences(cleaned_full, query)
-        if len(cleaned) < 80:
-            return None
         title = page.get("title") if isinstance(page.get("title"), str) else "Wikipedia"
+
+        if query.lower().startswith("who"):
+            holder = self._current_holder(cleaned_full, query)
+            if holder:
+                return f"{holder} (Source: Wikipedia — {title})"
+
+        cleaned = self._pick_sentences(cleaned_full, query, title=title)
+        if len(cleaned) < 40:
+            return None
         return f"{cleaned} (Source: Wikipedia — {title})"
 
     async def answer(self, query: str) -> tuple[str, str] | None:
@@ -675,7 +909,7 @@ class LlmRouter:
                     if text and text.strip():
                         breaker.record_success()
                         return LlmResponse(
-                            text=text.strip(),
+                            text=clean_answer(text),
                             provider_used=getattr(provider, "name", provider.__class__.__name__),
                             fallback_triggered=False,
                             model=getattr(provider, "model", None),
@@ -705,7 +939,7 @@ class LlmRouter:
             if web_result:
                 provider_name, web_text = web_result
                 return LlmResponse(
-                    text=web_text,
+                    text=clean_answer(web_text, max_chars=560),
                     provider_used=provider_name,
                     fallback_triggered=True,
                 )

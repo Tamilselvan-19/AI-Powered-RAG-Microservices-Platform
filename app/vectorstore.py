@@ -17,6 +17,31 @@ STOPWORDS = {
 
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_+#\.-]*")
 
+# Lightweight synonym normalisation keeps lexical retrieval useful for
+# paraphrases without shipping an embedding model.
+_PHRASE_SYNONYMS = (
+    ("send it back", "return"),
+    ("send them back", "return"),
+    ("sent it back", "return"),
+    ("send back", "return"),
+    ("sent back", "return"),
+    ("money back", "refund"),
+    ("give back", "return"),
+)
+
+_WORD_SYNONYMS = {
+    "buy": "purchase", "buys": "purchase", "buying": "purchase",
+    "bought": "purchase", "purchased": "purchase", "purchasing": "purchase",
+    "refunds": "refund", "refunded": "refund", "refunding": "refund",
+    "returns": "return", "returned": "return", "returning": "return",
+    "days": "day", "weeks": "week", "months": "month", "years": "year",
+    "hours": "hour", "minutes": "minute",
+    "items": "item", "products": "product", "orders": "order",
+    "codes": "code", "policies": "policy", "sales": "sale",
+    "downloads": "download", "cards": "card", "gifts": "gift",
+    "employees": "employee", "customers": "customer",
+}
+
 
 @dataclass(frozen=True)
 class ScoredChunk:
@@ -28,9 +53,19 @@ class ScoredChunk:
 
 
 def tokenize(text: str) -> list[str]:
+    prepared = text or ""
+    lowered = prepared.lower()
+    for phrase, replacement in _PHRASE_SYNONYMS:
+        if phrase in lowered:
+            prepared = re.sub(re.escape(phrase), replacement, prepared, flags=re.IGNORECASE)
+    # Split camelCase so keys such as `activationCode` index as
+    # `activation` + `code` (important for JSON documents).
+    prepared = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", prepared)
+
     tokens: list[str] = []
-    for raw in _TOKEN_RE.findall((text or "").lower()):
+    for raw in _TOKEN_RE.findall(prepared.lower()):
         token = raw.strip(".-_+#")
+        token = _WORD_SYNONYMS.get(token, token)
         if len(token) >= 2 or token.isdigit():
             tokens.append(token)
     return tokens
@@ -130,26 +165,41 @@ class VectorStore:
 
         corpus_tokens = [tokenize(row["text"]) for row in rows]
         idf = _idf(corpus_tokens)
-        query_vector = _vector(tokenize(query_text), idf)
+        query_tokens = tokenize(query_text)
+        query_vector = _vector(query_tokens, idf)
         if not query_vector:
             return []
+        query_content = {token for token in query_tokens if token not in STOPWORDS and len(token) > 2}
 
-        scored: list[ScoredChunk] = []
+        scored: list[tuple[float, ScoredChunk]] = []
         for row, tokens in zip(rows, corpus_tokens):
             score = _cosine(query_vector, _vector(tokens, idf))
-            if score > threshold:
-                scored.append(
+            if score <= threshold:
+                continue
+            # Prefer chunks that contain more of the question's content words.
+            # This stops a tiny JSON blob (one matching field) from outranking
+            # the actual policy paragraph that answers the question.
+            coverage = (
+                len(query_content & set(tokens)) / len(query_content)
+                if query_content
+                else 0.0
+            )
+            rank = (coverage * 1.5) + score
+            scored.append(
+                (
+                    rank,
                     ScoredChunk(
                         id=row["id"],
                         source_id=row["sourceId"],
                         chunk_index=row["chunkIndex"],
                         text=row["text"],
                         score=float(score),
-                    )
+                    ),
                 )
+            )
 
-        scored.sort(key=lambda item: item.score, reverse=True)
-        return scored[: max(1, top_k)]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [chunk for _rank, chunk in scored[: max(1, top_k)]]
 
     def relevant_context(self, query: str, top_k: int = 5) -> str:
         results = self.search(query, top_k=top_k, threshold=0.0)
